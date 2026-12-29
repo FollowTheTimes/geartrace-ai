@@ -21,6 +21,9 @@ from rank_bm25 import BM25Okapi
 from . import cloud
 
 SEED = json.loads((cloud.ROOT / "src/manuals.json").read_text(encoding="utf-8"))
+POLICY = json.loads((cloud.ROOT / "src/retrieval.json").read_text(encoding="utf-8"))
+CODE = re.compile(POLICY["identifier"])
+STOPWORDS = set(POLICY["stopwords"])
 DIM = 512
 COLLECTION = "lt240"
 LOCK = asyncio.Lock()
@@ -108,30 +111,41 @@ def content(p):
     return " ".join(p[k] for k in ("code", "title", "tags", "text", "note"))
 
 
+def subject(text):
+    codes = CODE.findall(text.upper())
+    return next((v for v in codes if not v.startswith("LT-")), codes[0] if codes else None)
+
+
+def with_context(q, history):
+    if not history or subject(q) or not re.search(POLICY["followup"], q):
+        return q
+    # Reuse the subject, not the previous edition or the entire previous query.
+    for turn in reversed(history):
+        code = subject(turn["q"]) or subject(turn["answer"])
+        if code:
+            return f"{code} {q}"
+    return q
+
+
 def eligible(q, pages):
-    old = re.search(r"旧版|1\.8|旧手册|历史版本", q) is not None
-    code = re.search(r"E\d+|[A-DF]\d{3}|QC-\d+|LT-240", q.upper())
-    return [
-        p
-        for p in pages
-        if (p["doc"] == "old") == old
-        and (
-            not code
-            or code[0]
-            in (content(p) if p.get("uploaded") else " ".join([p["code"], p["title"], p["tags"]]))
-            .upper()
-            .split()
-            or code[0] in re.findall(r"E\d+|[A-DF]\d{3}|QC-\d+|LT-240", content(p).upper())
-            and p.get("uploaded")
-        )
-    ]
+    old = re.search(POLICY["archive"], q) is not None
+    code = subject(q)
+    required = re.findall(POLICY["attributes"], q)
+    result = []
+    for p in pages:
+        if (p["doc"] == "old") != old or any(a not in content(p) for a in required):
+            continue
+        keys = content(p) if p.get("uploaded") else " ".join([p["code"], p["title"], p["tags"]])
+        if not code or code in CODE.findall(keys.upper()):
+            result.append(p)
+    return result
 
 
 def rank(q, pages, similarities=None):
     if not pages:
         return []
     scores = similarities or {}
-    qt = tokens(q)
+    qt = [t for t in tokens(q) if t not in STOPWORDS]
     texts = [tokens(content(p)) for p in pages]
     bm25 = BM25Okapi(texts)
     result = []
@@ -215,13 +229,7 @@ class Store:
 
     async def answer(self, q, history):
         start = time.perf_counter()
-        search = q
-        if (
-            history
-            and re.match(r"那|它|这|上面|还有|如何处理|原因呢|旧版呢", q)
-            and not re.search(r"E\d+|[A-DF]\d{3}", q)
-        ):
-            search = history[-1]["q"] + " " + q
+        search = with_context(q, history)
         all_pages = SEED + uploads()
         pages = eligible(search, all_pages)
         usage, vector_tokens = {}, 0

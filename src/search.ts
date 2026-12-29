@@ -1,6 +1,17 @@
 import MiniSearch from 'minisearch'
 import manuals from './manuals.json'
 import checks from './checks.json'
+import policy from './retrieval.json'
+
+const codes = new RegExp(policy.identifier, 'gi')
+const archive = new RegExp(policy.archive)
+const followup = new RegExp(policy.followup)
+const attributes = new RegExp(policy.attributes, 'g')
+const stopwords = new Set(policy.stopwords)
+function subject(q: string) {
+  const ids = q.toUpperCase().match(codes) ?? []
+  return ids.find((id) => !id.startsWith('LT-')) ?? ids[0]
+}
 export type Page = (typeof manuals)[number] & { uploaded?: boolean; file?: string }
 export type Result = {
   answer: string
@@ -40,19 +51,22 @@ export function createIndex(pages: Page[]) {
   index.addAll(pages)
   const byId = new Map(pages.map((p) => [p.id, p]))
   return (question: string) => {
-    const old = /旧版|1\.8|旧手册|历史版本/.test(question)
-    const code = question.match(/(?:E\d+|[A-DF]\d{3}|QC-\d+|LT-240)/i)?.[0]?.toUpperCase()
+    const old = archive.test(question)
+    const code = subject(question)
+    const required = question.match(attributes) ?? []
     const scored = index
       .search(question, { boost: { code: 7, title: 4, tags: 3, text: 1.4 } })
       .flatMap((hit) => {
         const p = byId.get(hit.id)!
-        if ((p.doc === 'old') !== old) return []
+        if ((p.doc === 'old') !== old || hit.terms.every((t) => stopwords.has(t))) return []
+        if (required.some((term) => ![p.title, p.text, p.tags, p.note].join(' ').includes(term)))
+          return []
         if (
           code &&
           !(p.uploaded ? [p.title, p.text] : [p.code, p.title, p.tags])
             .join(' ')
             .toUpperCase()
-            .match(/E\d+|[A-DF]\d{3}|QC-\d+|LT-240/g)
+            .match(codes)
             ?.includes(code)
         )
           return []
@@ -80,11 +94,7 @@ export function search(q: string, previous?: Result, extra: Page[] = []): Result
   const start = performance.now()
   const run = extra.length ? createIndex([...manuals, ...extra]) : retrieve
   const query =
-    previous &&
-    /^(那|它|还有|这[些个]|上面|如何处理|原因呢|旧版呢)/.test(q) &&
-    !/E\d+|[A-DF]\d{3}/i.test(q)
-      ? (previous.sources[0]?.code ?? '') + ' ' + q
-      : q
+    previous && followup.test(q) && !subject(q) ? (previous.sources[0]?.code ?? '') + ' ' + q : q
   const sources = run(query)
   const answer = sources.length
     ? sources[0].text + '\n' + sources[0].note

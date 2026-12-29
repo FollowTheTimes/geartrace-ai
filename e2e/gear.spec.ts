@@ -23,6 +23,8 @@ test('3D, retrieval, PDF evidence, earlier edition and reset', async ({ page, ba
   await expect(page.locator('.proofside')).toContainText('±2.0')
   await expect(page.locator('.highlight')).toBeVisible()
   await page.keyboard.press('Escape')
+  await page.getByText('旧版阈值是多少？', { exact: true }).click()
+  await expect(page.locator('.answer')).toContainText('±2.0')
   await page.getByLabel('诊断问题').fill('A071 为什么会右偏')
   await page.getByLabel('发送问题').click()
   await expect(page.locator('.answer')).toContainText('18 ms')
@@ -30,7 +32,7 @@ test('3D, retrieval, PDF evidence, earlier edition and reset', async ({ page, ba
   await page.getByLabel('发送问题').click()
   await expect(page.locator('.answer')).toContainText('没有足够依据')
   await page.getByRole('button', { name: '诊断记录' }).click()
-  await expect(page.locator('.record')).toHaveCount(2)
+  await expect(page.locator('.record')).toHaveCount(3)
   await page.keyboard.press('Escape')
   await page.getByLabel('重置演示').click()
   await page.getByText('确认重置').click()
@@ -43,13 +45,11 @@ test('2D fallback, file import and mobile layout', async ({ page }) => {
   await page.locator('svg.schematic [aria-label="控制单元"]').press('Enter')
   await expect(page.locator('.answer')).toContainText('配方')
   await page.getByText('知识库', { exact: true }).click()
-  await page
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: '工艺.txt',
-      mimeType: 'text/plain',
-      buffer: Buffer.from('蒸汽管线记录为石榴紫色。'),
-    })
+  await page.locator('input[type=file]').setInputFiles({
+    name: '工艺.txt',
+    mimeType: 'text/plain',
+    buffer: Buffer.from('蒸汽管线记录为石榴紫色。'),
+  })
   await expect(page.getByText('工艺.txt', { exact: false })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.getByLabel('诊断问题').fill('蒸汽管线')

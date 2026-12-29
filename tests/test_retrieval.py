@@ -88,3 +88,12 @@ async def test_incomplete_embeddings(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         await rag.embed(["E17"])
     assert exc.value.status_code == 502
+
+
+def test_keep_fault_id_and_use_new_edition_on_followup():
+    before = [{"q": "为什么 E17 出现偏移？", "answer": "E17 的阈值为 ±1.5 mm。"}]
+    assert rag.with_context("旧版阈值是多少？", before) == "E17 旧版阈值是多少？"
+    before.append({"q": "旧版阈值是多少？", "answer": "旧版 E17 允许 ±2.0 mm。"})
+    q = rag.with_context("新版本呢？", before)
+    assert rag.rank(q, rag.eligible(q, rag.SEED))[0]["id"] == "guide-4"
+    assert rag.with_context("旧版 E03 的指标", before) == "旧版 E03 的指标"
